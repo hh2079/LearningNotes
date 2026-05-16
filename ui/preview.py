@@ -7,9 +7,9 @@ class MarkdownPreview(QTextBrowser):
         super().__init__(parent)
         self.setOpenExternalLinks(True)
 
-    def show_markdown(self, md_text):
+    def show_markdown(self, md_text, font_size=15):
         if not md_text.strip():
             self.setHtml("<p style='color:#94a3b8;'>暂无内容</p>")
             return
-        html = markdown_to_html(md_text)
+        html = markdown_to_html(md_text, font_size)
         self.setHtml(html)

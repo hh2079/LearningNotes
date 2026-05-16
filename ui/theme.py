@@ -75,9 +75,8 @@ QPlainTextEdit {
     color: #1e293b;
     font-family: 'Consolas', 'Microsoft YaHei', monospace;
     font-size: 15px;
-    line-height: 1.8;
     border: none;
-    padding: 20px;
+    padding: 28px 32px;
     selection-background-color: #bfdbfe;
 }
 
@@ -88,7 +87,7 @@ QPlainTextEdit:focus {
 QTextBrowser {
     background-color: #ffffff;
     border: none;
-    padding: 10px;
+    padding: 0px;
 }
 
 /* 状态栏 */

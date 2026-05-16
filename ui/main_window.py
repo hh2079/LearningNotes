@@ -4,8 +4,8 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QStatusBar, QMessageBox,
 )
-from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty
-from PyQt6.QtGui import QAction, QKeySequence
+from PyQt6.QtCore import Qt, QEvent, QPropertyAnimation, QEasingCurve, pyqtProperty
+from PyQt6.QtGui import QAction, QKeySequence, QFont
 
 from ui.editor import MarkdownEditor
 from ui.preview import MarkdownPreview
@@ -59,7 +59,6 @@ class SlidingButton(QPushButton):
         if w > 0.5:
             color = "#3b82f6"
         else:
-            alpha = int(w * 255)
             color = f"#64748b"
         return (
             f"QPushButton {{ color: {color}; "
@@ -73,12 +72,18 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("学习笔记")
-        self.resize(900, 650)
+        self.resize(1100, 720)
 
         # Core
         self._config = Config()
         self._nm = NoteManager(self._config.get("notes_dir"))
         self._current_date = date.today().strftime("%Y-%m-%d")
+
+        # Zoom state
+        self._zoom_level = 0
+        self._base_editor_font = 13
+        self._base_preview_font = 15
+        self._base_content_width = 800
 
         # UI
         central = QWidget()
@@ -90,13 +95,20 @@ class MainWindow(QMainWindow):
         self._build_top_bar()
         self._build_date_bar()
 
-        # Edit / Preview stack
+        # Centered content area
         self._stack = QStackedWidget()
+        self._stack.setMaximumWidth(self._base_content_width)
         self._editor = MarkdownEditor()
         self._preview = MarkdownPreview()
         self._stack.addWidget(self._editor)
         self._stack.addWidget(self._preview)
-        self._root_layout.addWidget(self._stack, 1)
+
+        center_row = QHBoxLayout()
+        center_row.setContentsMargins(0, 0, 0, 0)
+        center_row.addStretch()
+        center_row.addWidget(self._stack, 1)
+        center_row.addStretch()
+        self._root_layout.addLayout(center_row, 1)
 
         # Status bar
         self._status = QStatusBar()
@@ -118,8 +130,69 @@ class MainWindow(QMainWindow):
         preview_action.triggered.connect(self._toggle_preview)
         self.addAction(preview_action)
 
+        # Ctrl+0 reset zoom
+        reset_action = QAction("Reset Zoom", self)
+        reset_action.setShortcut(QKeySequence("Ctrl+0"))
+        reset_action.triggered.connect(self._reset_zoom)
+        self.addAction(reset_action)
+
+        # Event filter for Ctrl+wheel zoom on editor and preview
+        self._editor.installEventFilter(self)
+        self._preview.installEventFilter(self)
+
         # Load today's note
         self._load_current_note()
+
+    # ── Event filter: unified Ctrl+wheel zoom ──────────────────────
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel:
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                delta = event.angleDelta().y()
+                if delta > 0:
+                    self._zoom_in()
+                else:
+                    self._zoom_out()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _zoom_in(self):
+        if self._zoom_level >= 20:
+            return
+        self._zoom_level += 1
+        self._apply_zoom()
+
+    def _zoom_out(self):
+        if self._zoom_level <= -8:
+            return
+        self._zoom_level -= 1
+        self._apply_zoom()
+
+    def _reset_zoom(self):
+        self._zoom_level = 0
+        self._apply_zoom()
+
+    def _apply_zoom(self):
+        # Editor font
+        editor_font_size = self._base_editor_font + self._zoom_level
+        font = self._editor.font()
+        font.setPointSize(max(6, editor_font_size))
+        self._editor.setFont(font)
+
+        # Content width scales with zoom
+        self._stack.setMaximumWidth(
+            max(400, self._base_content_width + self._zoom_level * 30)
+        )
+
+        # Preview: regenerate HTML with scaled font
+        preview_font_size = self._base_preview_font + self._zoom_level
+        if self._stack.currentIndex() == 1:
+            self._preview.show_markdown(self._editor.get_content(), preview_font_size)
+
+        pct = 100 + int(self._zoom_level / 15 * 100)
+        self._status.showMessage(f"缩放: {pct}%", 1500)
+
+    # ── Top bar / Date bar ─────────────────────────────────────────
 
     def _build_top_bar(self):
         bar = QWidget()
@@ -176,6 +249,8 @@ class MainWindow(QMainWindow):
         wd = weekdays[d.weekday()]
         return f"📅 {date_str}  星期{wd} ▼"
 
+    # ── Note loading / saving ──────────────────────────────────────
+
     def _load_current_note(self):
         self._nm.create_note(self._current_date)
         content = self._nm.read_note(self._current_date)
@@ -198,10 +273,12 @@ class MainWindow(QMainWindow):
             f"{filepath} | {char_count} 字 | 共 {stats['total_notes']} 篇笔记"
         )
 
+    # ── Toggle edit / preview ──────────────────────────────────────
+
     def _toggle_preview(self):
         if self._stack.currentIndex() == 0:
-            content = self._editor.get_content()
-            self._preview.show_markdown(content)
+            font_size = self._base_preview_font + self._zoom_level
+            self._preview.show_markdown(self._editor.get_content(), font_size)
             self._stack.setCurrentIndex(1)
             self._btn_preview.setText("编辑")
             self._btn_preview.animate_in()
@@ -209,6 +286,8 @@ class MainWindow(QMainWindow):
             self._stack.setCurrentIndex(0)
             self._btn_preview.setText("预览")
             self._btn_preview.animate_out()
+
+    # ── Navigation ─────────────────────────────────────────────────
 
     def _go_prev_day(self):
         self._maybe_save_before_switch()
@@ -232,6 +311,8 @@ class MainWindow(QMainWindow):
         self._current_date = date_str
         self._load_current_note()
 
+    # ── Search / Settings ──────────────────────────────────────────
+
     def _open_search(self):
         dlg = SearchDialog(self._nm, self)
         dlg.date_clicked.connect(self._on_search_result_clicked)
@@ -250,6 +331,8 @@ class MainWindow(QMainWindow):
             self._nm = NoteManager(new_dir)
             self._load_current_note()
         self._btn_settings.animate_out()
+
+    # ── Misc ───────────────────────────────────────────────────────
 
     def _maybe_save_before_switch(self):
         if self._editor.is_modified():
